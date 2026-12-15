@@ -1,0 +1,125 @@
+
+name: RAX3000Q QCN6122 Compatibility Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qcn6122-check:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout NSS source
+        uses: actions/checkout@v4
+        with:
+          ref: c3po-tag-8021q
+          fetch-depth: 1
+
+      - name: Show repository information
+        run: |
+          echo "========== REPOSITORY =========="
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Branch: $(git branch --show-current)"
+          echo "Commit: $(git rev-parse HEAD)"
+          echo "Date: $(date -u)"
+
+      - name: Locate QCN6122 driver implementation
+        shell: bash
+        run: |
+          set +e
+          mkdir -p check-results
+
+          {
+            echo "========== QCN6122 DRIVER MATCH =========="
+            grep -R -n -E \
+              'qcom,qcn6122-wifi|ATH11K_HW_QCN6122|qcom,userpd|q6v5_wcss_pd2' \
+              . \
+              --exclude-dir=.git \
+              --exclude-dir=build_dir \
+              --exclude-dir=staging_dir \
+              2>/dev/null | head -300
+
+            echo
+            echo "========== ATH11K NSS SUPPORT =========="
+            grep -R -n -E \
+              'ATH11K_NSS_SUPPORT|ath11k_nss_setup|QCN6122' \
+              package target \
+              --exclude-dir=.git \
+              2>/dev/null | head -300
+          } | tee check-results/01-driver.txt
+
+      - name: Locate QCN6122 DTS configuration
+        shell: bash
+        run: |
+          {
+            echo "========== QCN6122 DTS =========="
+            grep -R -n -E \
+              'wifi@b00a040|q6_region_qcn6122|m3_dump_qcn6122|qcom,ath11k-calibration-variant|qcom,ath11k-fw-memory-mode' \
+              target \
+              --include='*.dts' \
+              --include='*.dtsi' \
+              2>/dev/null | head -300
+
+            echo
+            echo "========== WCSS AND USERPD =========="
+            grep -R -n -E \
+              'q6v5_wcss|userpd|boot-args|wcss.*reset' \
+              target \
+              --include='*.dts' \
+              --include='*.dtsi' \
+              2>/dev/null | head -300
+          } | tee check-results/02-dts.txt
+
+      - name: Check memory definitions
+        shell: bash
+        run: |
+          {
+            echo "========== MEMORY REGIONS =========="
+            grep -R -n -E \
+              '4b000000|4c400000|4d100000|4d200000|4df00000|nss_region' \
+              target \
+              --include='*.dts' \
+              --include='*.dtsi' \
+              2>/dev/null | head -300
+          } | tee check-results/03-memory.txt
+
+      - name: Check QCN6122 firmware packages
+        shell: bash
+        run: |
+          {
+            echo "========== FIRMWARE PACKAGE =========="
+            grep -R -n -E \
+              'ath11k-firmware-ipq5018-qcn6122|WLAN.HK.2.7.0.1|qcn6122' \
+              package \
+              --exclude-dir=.git \
+              2>/dev/null | head -300
+          } | tee check-results/04-firmware.txt
+
+      - name: Generate summary
+        if: always()
+        run: |
+          {
+            echo "# RAX3000Q QCN6122 Check"
+            echo
+            echo "Repository: $GITHUB_REPOSITORY"
+            echo "Branch: c3po-tag-8021q"
+            echo "Commit: $(git rev-parse HEAD)"
+            echo
+            echo "检查日志："
+            echo "- 01-driver.txt：驱动兼容性"
+            echo "- 02-dts.txt：DTS 和 WCSS 配置"
+            echo "- 03-memory.txt：内存区域"
+            echo "- 04-firmware.txt：固件包"
+          } > check-results/README.txt
+
+      - name: Upload check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000q-qcn6122-check-results
+          path: check-results/
+          if-no-files-found: warn
+          retention-days: 14
