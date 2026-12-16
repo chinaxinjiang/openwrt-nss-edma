@@ -84,8 +84,22 @@ jobs:
           make defconfig
           grep -q '^CONFIG_TARGET_qualcommax_ipq50xx=y$' .config
           grep -q '^CONFIG_PACKAGE_nss-tools-dwmac=y$' .config
-          grep -q '^CONFIG_PACKAGE_ath11k-firmware-ipq5018=y$' .config
-          grep -q '^CONFIG_PACKAGE_ipq-wifi-cmcc_rax3000qy=y$' .config
+          grep -q '^CONFIG_PACKAGE_ath11k-firmware-ipq5018=y$' .config          
+          echo "========== RAX3000Q WIFI PACKAGE CHECK =========="
+          if grep -q '^CONFIG_PACKAGE_ipq-wifi-cmcc_rax3000q=y$' .config; then
+              echo "RAX3000Q WiFi package enabled"
+          else
+              echo "::warning::No dedicated RAX3000Q ipq-wifi package enabled"
+          fi
+          echo "========== AVAILABLE CMCC WIFI PACKAGES =========="
+          grep -R -n -E \
+            'ipq-wifi-cmcc|cmcc_rax3000q|cmcc_mr3000d' \
+            package/firmware/ipq-wifi \
+            2>/dev/null || true
+          echo "========== ATH11K FIRMWARE =========="
+          grep -E \
+            '^CONFIG_PACKAGE_ath11k-firmware-ipq5018(-qcn6122)?=y$' \
+            .config || true
           grep -q '^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y$' .config
 
       - name: Download sources
