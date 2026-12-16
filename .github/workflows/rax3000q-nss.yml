@@ -108,6 +108,44 @@ jobs:
           make download -j"$(nproc)"
           find dl -size -1024c -print -delete
 
+
+      - name: Diagnose RAX3000Q Q6 WCSS DTS
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          echo "========== Q6 WCSS LABEL DEFINITIONS =========="
+
+          grep -R -n -E \
+            'q6_wcss_pd1:|q6_wcss_pd2:|q6v5_wcss_pd1:|q6v5_wcss_pd2:|q6v5_wcss:' \
+            target/linux/qualcommax/dts \
+            target/linux/qualcommax/files \
+            2>/dev/null || true
+
+          echo "========== Q6 WCSS REFERENCES =========="
+
+          grep -R -n -E \
+            'q6_wcss_pd1|q6_wcss_pd2|q6v5_wcss_pd1|q6v5_wcss_pd2|q6v5_wcss' \
+            target/linux/qualcommax/dts \
+            --include='*.dts' --include='*.dtsi' \
+            || true
+
+          echo "========== MAIN WIFI NODE =========="
+
+          sed -n '760,920p' \
+            target/linux/qualcommax/dts/ipq5018.dtsi
+
+          echo "========== QCN6122 WIFI NODE =========="
+
+          sed -n '1,230p' \
+            target/linux/qualcommax/dts/ipq5018-qcn6122.dtsi
+
+          echo "========== RAX3000Q WIFI OVERRIDES =========="
+
+          sed -n '320,370p' \
+            target/linux/qualcommax/dts/ipq5018-rax3000q.dts
+
+
       - name: Compile firmware
         id: compile
         run: |
