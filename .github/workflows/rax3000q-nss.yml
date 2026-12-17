@@ -144,6 +144,22 @@ jobs:
 
           sed -n '320,370p' \
             target/linux/qualcommax/dts/ipq5018-rax3000q.dts
+            set -euxo pipefail
+
+            echo "========== CHECK DEVICE DTS SELECTION =========="
+
+            grep -n -A15 '^define Device/cmcc_rax3000q' \
+              target/linux/qualcommax/image/ipq50xx.mk
+
+            echo "========== CHECK NSS DTS DEFINITIONS =========="
+
+            grep -n -E \
+              'q6_wcss_pd1:|q6_wcss_pd2:|ipq5018-nss.dtsi' \
+              target/linux/qualcommax/dts/ipq5000-rax3000q.dts
+
+            echo "========== CHECK DTS FILE =========="
+
+            test -f target/linux/qualcommax/dts/ipq5000-rax3000q.dts
 
 
       - name: Compile firmware
