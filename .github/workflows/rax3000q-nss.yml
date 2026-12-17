@@ -1,3 +1,4 @@
+
 name: RAX3000Q NSS remote build
 
 on:
@@ -11,6 +12,7 @@ on:
           - "false"
           - "true"
         default: "false"
+
   push:
     branches:
       - c3po-tag-8021q
@@ -22,7 +24,7 @@ on:
       - ".github/workflows/rax3000q-nss.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rax3000q-nss-${{ github.ref }}
@@ -32,7 +34,13 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+
     steps:
+
+      # ============================================================
+      # 1. Checkout source
+      # ============================================================
+
       - name: Checkout source
         uses: actions/checkout@v4
         with:
@@ -44,6 +52,10 @@ jobs:
           git log -1 --oneline
           git status --short
 
+      # ============================================================
+      # 2. Install build dependencies
+      # ============================================================
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -54,147 +66,275 @@ jobs:
             device-tree-compiler
           sudo timedatectl set-timezone Asia/Shanghai
 
+      # ============================================================
+      # 3. Validate RAX3000Q source integration
+      # ============================================================
+
       - name: Validate RAX3000Q source integration
         run: |
           set -euxo pipefail
-          test -f target/linux/qualcommax/dts/ipq5000-rax3000q.dts
-          grep -q 'ipq5018-nss.dtsi' target/linux/qualcommax/dts/ipq5000-rax3000q.dts
-          grep -Rqs 'Device/cmcc_rax3000q' target/linux/qualcommax/image
-          grep -Rqs 'cmcc_rax3000q' target/linux/qualcommax/ipq50xx/base-files \
-            || { echo "::warning::No RAX3000Q board-specific base-files entry found; inspect network/LED/caldata setup."; }
+
+          test -f target/linux/qualcommax/dts/ipq5018-rax3000q.dts
+
+          grep -q 'ipq5018-nss.dtsi' \
+            target/linux/qualcommax/dts/ipq5018-rax3000q.dts
+
+          grep -Rqs 'Device/cmcc_rax3000q' \
+            target/linux/qualcommax/image
+
+          grep -Rqs 'cmcc_rax3000q' \
+            target/linux/qualcommax/ipq50xx/base-files \
+            || {
+              echo "::warning::No RAX3000Q board-specific base-files entry found; inspect network/LED/caldata setup."
+            }
+
           test -f .github/ci/ipq50xx/common.config
           test -f .github/ci/ipq50xx/kmods-extra.config
+
+      # ============================================================
+      # 4. Update and install feeds
+      # ============================================================
 
       - name: Update and install feeds
         run: |
           set -euxo pipefail
+
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
           ./scripts/feeds list -r nss | grep -q qca-nss-drv
+
+      # ============================================================
+      # 5. Prepare build configuration
+      # ============================================================
 
       - name: Prepare build configuration
         run: |
           set -euxo pipefail
+
           cat .github/ci/ipq50xx/common.config \
               .github/ci/ipq50xx/kmods-extra.config > .config
+
           if [ -f .github/ci/ipq50xx/256m.config ]; then
             cat .github/ci/ipq50xx/256m.config >> .config
           fi
+
           cat config/rax3000q.config >> .config
+
           make defconfig
+
+          echo "========== CHECK TARGET =========="
+
           grep -q '^CONFIG_TARGET_qualcommax_ipq50xx=y$' .config
+
+          grep -q '^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y$' .config
+
+          echo "========== CHECK NSS PACKAGE =========="
+
           grep -q '^CONFIG_PACKAGE_nss-tools-dwmac=y$' .config
-          grep -q '^CONFIG_PACKAGE_ath11k-firmware-ipq5018=y$' .config          
+
+          echo "========== CHECK ATH11K FIRMWARE =========="
+
+          grep -q '^CONFIG_PACKAGE_ath11k-firmware-ipq5018=y$' .config
+
           echo "========== RAX3000Q WIFI PACKAGE CHECK =========="
+
           if grep -q '^CONFIG_PACKAGE_ipq-wifi-cmcc_rax3000q=y$' .config; then
-              echo "RAX3000Q WiFi package enabled"
+            echo "RAX3000Q WiFi package enabled"
           else
-              echo "::warning::No dedicated RAX3000Q ipq-wifi package enabled"
+            echo "::warning::No dedicated RAX3000Q ipq-wifi package enabled"
           fi
+
           echo "========== AVAILABLE CMCC WIFI PACKAGES =========="
+
           grep -R -n -E \
             'ipq-wifi-cmcc|cmcc_rax3000q|cmcc_mr3000d' \
             package/firmware/ipq-wifi \
             2>/dev/null || true
-          echo "========== ATH11K FIRMWARE =========="
+
+          echo "========== ATH11K FIRMWARE CONFIG =========="
+
           grep -E \
             '^CONFIG_PACKAGE_ath11k-firmware-ipq5018(-qcn6122)?=y$' \
             .config || true
-          grep -q '^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y$' .config
+
+      # ============================================================
+      # 6. Download sources
+      # ============================================================
 
       - name: Download sources
         run: |
           set -euxo pipefail
+
           make download -j"$(nproc)"
+
           find dl -size -1024c -print -delete
 
+      # ============================================================
+      # 7. Optional clean build
+      # ============================================================
+
+      - name: Clean build directories
+        if: github.event_name == 'workflow_dispatch' && inputs.clean == 'true'
+        run: |
+          set -euxo pipefail
+
+          echo "========== CLEAN BUILD =========="
+
+          make clean
+
+          echo "========== REGENERATE CONFIGURATION =========="
+
+          make defconfig
+
+          grep -q '^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y$' .config
+
+      # ============================================================
+      # 8. Compile firmware
+      # ============================================================
+
+      - name: Compile firmware
+        id: compile
+        run: |
+          set -euxo pipefail
+
+          make -j"$(nproc)" V=s 2>&1 | tee build.log
+
+      # ============================================================
+      # 9. Diagnose RAX3000Q Q6 WCSS DTS
+      # Runs even if compilation fails
+      # ============================================================
+
       - name: Diagnose RAX3000Q Q6 WCSS DTS
+        if: always()
         shell: bash
         run: |
           set -euxo pipefail
-      
+
           DTS="target/linux/qualcommax/dts/ipq5018-rax3000q.dts"
-      
+
           echo "========== CHECK DTS FILE =========="
-          test -f "$DTS"
+
+          if [ ! -f "$DTS" ]; then
+            echo "::warning::RAX3000Q DTS file not found"
+            exit 0
+          fi
+
           wc -l "$DTS"
-      
+
           echo "========== DTS HEADER =========="
+
           sed -n '1,100p' "$DTS"
-      
+
           echo "========== Q6 WCSS LABEL DEFINITIONS =========="
+
           grep -R -n -E \
             'q6_wcss_pd1:|q6_wcss_pd2:|q6v5_wcss_pd1:|q6v5_wcss_pd2:|q6v5_wcss:' \
             target/linux/qualcommax/dts \
             target/linux/qualcommax/files \
             2>/dev/null || true
-      
+
           echo "========== Q6 WCSS REFERENCES =========="
+
           grep -R -n -E \
             'q6_wcss_pd1|q6_wcss_pd2|q6v5_wcss_pd1|q6v5_wcss_pd2|q6v5_wcss' \
             target/linux/qualcommax/dts \
             --include='*.dts' --include='*.dtsi' \
             || true
-      
+
           echo "========== Q6 WCSS NODE LOCATION =========="
-          grep -n -E '&q6v5_wcss|q6_wcss_pd1:|q6_wcss_pd2:' "$DTS" || true
-      
+
+          grep -n -E \
+            '&q6v5_wcss|q6_wcss_pd1:|q6_wcss_pd2:' \
+            "$DTS" || true
+
           echo "========== Q6 WCSS NODE =========="
+
           sed -n '/&q6v5_wcss[[:space:]]*{/,/^};/p' "$DTS"
-      
+
           echo "========== WIFI NODE LOCATIONS =========="
-          grep -n -E '^&wifi[[:space:]]*{|^&wifi1[[:space:]]*{' "$DTS" || true
-      
+
+          grep -n -E \
+            '^&wifi[[:space:]]*{|^&wifi1[[:space:]]*{' \
+            "$DTS" || true
+
           echo "========== WIFI NODE OVERRIDES =========="
+
           sed -n '/^&wifi[[:space:]]*{/,/^};/p' "$DTS"
-      
+
           echo "========== QCN6122 WIFI CONFIG =========="
+
           sed -n '/^&wifi1[[:space:]]*{/,/^};/p' "$DTS"
-      
+
           echo "========== PREPROCESSOR CONDITIONS =========="
-          grep -n -E '#if|#ifdef|#ifndef|#else|#endif' "$DTS" || true
-      
+
+          grep -n -E '#if|#ifdef|#ifndef|#else|#endif' \
+            "$DTS" || true
+
           echo "========== SOURCE Q6 LABELS AND REFERENCES =========="
-          grep -n -E 'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' "$DTS" || true
-      
+
+          grep -n -E \
+            'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' \
+            "$DTS" || true
+
           echo "========== FIND PREPROCESSED DTS =========="
+
           find build_dir -type f \
             \( -name '*rax3000q*.dtb.tmp' -o -name '*rax3000q*.pp' \) \
             -print 2>/dev/null || true
-      
+
           echo "========== PREPROCESSED Q6 LABELS =========="
+
           find build_dir -type f \
             \( -name '*rax3000q*.dtb.tmp' -o -name '*rax3000q*.pp' \) \
             -exec grep -n -E \
             'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' {} \; \
             2>/dev/null || true
-      
+
           echo "========== PREPROCESSED Q6 NODE =========="
+
           find build_dir -type f \
             \( -name '*rax3000q*.dtb.tmp' -o -name '*rax3000q*.pp' \) \
             -exec grep -n -A 15 -B 5 \
             'q6v5_wcss' {} \; \
             2>/dev/null || true
-      
 
-      - name: Compile firmware
-        id: compile
-        run: |
-          set -o pipefail
-          make -j"$(nproc)" V=s 2>&1 | tee build.log
+      # ============================================================
+      # 10. Collect build metadata
+      # Runs even if compilation fails
+      # ============================================================
 
       - name: Collect build metadata
         if: always()
         run: |
+          set -euxo pipefail
+
           mkdir -p build-report
+
           git rev-parse HEAD > build-report/source-commit.txt
+
           cp .config build-report/config.final 2>/dev/null || true
+
           cp build.log build-report/ 2>/dev/null || true
-          find bin/targets/qualcommax/ipq50xx -maxdepth 2 -type f \
-            \( -name '*cmcc_rax3000q*' -o -name 'sha256sums*' -o -name '*.manifest' \) \
-            -exec cp -t build-report {} + 2>/dev/null || true
-          find bin/targets/qualcommax/ipq50xx -maxdepth 1 -type f -printf '%f\n' \
-            > build-report/output-files.txt 2>/dev/null || true
+
+          find bin/targets/qualcommax/ipq50xx \
+            -maxdepth 2 -type f \
+            \( -name '*cmcc_rax3000q*' \
+               -o -name 'sha256sums*' \
+               -o -name '*.manifest' \) \
+            -exec cp -t build-report {} + \
+            2>/dev/null || true
+
+          find bin/targets/qualcommax/ipq50xx \
+            -maxdepth 1 -type f \
+            -printf '%f\n' \
+            > build-report/output-files.txt \
+            2>/dev/null || true
+
+      # ============================================================
+      # 11. Upload firmware and build report as Actions Artifact
+      # Keeps original artifact functionality
+      # ============================================================
 
       - name: Upload firmware and build report
         if: always()
@@ -206,3 +346,102 @@ jobs:
             build-report/
           if-no-files-found: warn
           retention-days: 14
+
+      # ============================================================
+      # 12. Prepare RAX3000Q firmware for GitHub Release
+      # Only runs after successful compilation and previous steps
+      # ============================================================
+
+      - name: Prepare RAX3000Q firmware for Release
+        if: success()
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          TARGET_DIR="bin/targets/qualcommax/ipq50xx"
+          RELEASE_DIR="release"
+
+          echo "========== CHECK BUILD OUTPUT =========="
+
+          test -d "$TARGET_DIR"
+
+          mkdir -p "$RELEASE_DIR"
+
+          echo "========== FIND RAX3000Q FIRMWARE =========="
+
+          mapfile -t firmware_files < <(
+            find "$TARGET_DIR" \
+              -maxdepth 1 \
+              -type f \
+              -name '*cmcc_rax3000q*' \
+              -print | sort
+          )
+
+          if [ "${#firmware_files[@]}" -eq 0 ]; then
+            echo "::error::No RAX3000Q firmware files found!"
+
+            echo "========== AVAILABLE OUTPUT FILES =========="
+
+            find "$TARGET_DIR" -maxdepth 1 -type f -printf '%f\n'
+
+            exit 1
+          fi
+
+          echo "========== COPY RAX3000Q FIRMWARE =========="
+
+          for file in "${firmware_files[@]}"; do
+            cp -v "$file" "$RELEASE_DIR/"
+          done
+
+          echo "========== VERIFY SYSUPGRADE IMAGE =========="
+
+          if ! find "$RELEASE_DIR" -maxdepth 1 -type f \
+            -iname '*sysupgrade.bin' | grep -q .; then
+
+            echo "::error::RAX3000Q sysupgrade firmware not found!"
+            exit 1
+          fi
+
+          echo "========== GENERATE SHA256SUMS =========="
+
+          (
+            cd "$RELEASE_DIR"
+            sha256sum * > SHA256SUMS
+          )
+
+          echo "========== RELEASE CONTENTS =========="
+
+          ls -lah "$RELEASE_DIR"
+
+          test -s "$RELEASE_DIR/SHA256SUMS"
+
+      # ============================================================
+      # 13. Publish firmware to GitHub Releases
+      # ============================================================
+
+      - name: Publish RAX3000Q NSS firmware Release
+        if: success()
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: rax3000q-nss-${{ github.run_id }}-${{ github.run_attempt }}
+          name: RAX3000Q NSS Build #${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          generate_release_notes: true
+          body: |
+            Automated CMCC RAX3000Q NSS firmware build.
+
+            Target: Qualcomm IPQ5018
+            Device: CMCC RAX3000Q
+            Source branch: c3po-tag-8021q
+
+            Source commit: ${{ github.sha }}
+
+            Workflow run:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Firmware SHA256 checksums are included in SHA256SUMS.
+
+          files: |
+            release/*
+          fail_on_unmatched_files: true
