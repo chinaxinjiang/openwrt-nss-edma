@@ -1,284 +1,148 @@
-// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+// SPDX-License-Identifier: (GPL-2.0+)
+/*
+ * CMCC RAX3000Q NSS/DSA candidate for kuncy7/openwrt-nss-edma.
+ * REVIEW DRAFT: not dtc/schema/OpenWrt-build verified; do not flash yet.
+ */
 
 /dts-v1/;
 
 #include "ipq5018.dtsi"
 #include "ipq5018-ess.dtsi"
 #include "ipq5018-qcn6122.dtsi"
-
+#include "ipq5018-nss.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
-#include <dt-bindings/leds/common.h>
 
 / {
 	model = "CMCC RAX3000Q";
 	compatible = "cmcc,rax3000q", "qcom,ipq5018";
 
-	aliases {
-		label-mac-device = <&gmac1>;
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&intc>;
 
-		led-boot = &led_status_red;
-		led-failsafe = &led_status_blue;
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x10000000>;
+	};
+
+	aliases {
+		serial0 = &blsp1_uart1;
+
+		ethernet0 = &gmac0;
+		ethernet1 = &gmac1;
+
+		led-boot = &led_status_green;
+		led-failsafe = &led_status_red;
 		led-running = &led_status_green;
 		led-upgrade = &led_status_blue;
-
-		serial0 = &blsp1_uart1;
 	};
 
 	chosen {
-		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=2M";
+		// Override the root parameter from u-boot
+		// Increase coherent_pool size for WiFi
+		bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=512K";
 		stdout-path = "serial0:115200n8";
 	};
 
-	keys {
-		compatible = "gpio-keys";
-		pinctrl-0 = <&button_pins>;
-		pinctrl-names = "default";
+	reserved-memory {
+		/* 256 MiB IPQ5018 DRAM: NSS MP_256 carveout (8 MiB). */
+		/delete-node/ bootloader@4a800000;
+		/delete-node/ sbl@4aa00000;
 
-		reset-button {
-			label = "reset";
-			gpios = <&tlmm 23 GPIO_ACTIVE_LOW>;
-			linux,code = <KEY_RESTART>;
+		tz_apps@4a400000 {
+			reg = <0x0 0x4a400000 0x0 0x00700000>;
+			no-map;
 		};
 
-		wps-button {
-			label = "wps";
-			gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
-			linux,code = <KEY_WPS_BUTTON>;
+		/* smem@4ab00000 remains SoC-defined: 1 MiB. */
+		/*
+		 * Multi-PD Q6 layout used by the target QCN6122 firmware.
+		 * ipq5018-qcn6122.dtsi resizes q6_region to 20 MiB and adds
+		 * q6_region_ipq5018 (13 MiB) plus m3_dump_ipq5018 (1 MiB).
+		 * The second radio additionally needs these final 14 MiB.
+		 * Together the five contiguous regions occupy the stock 48 MiB
+		 * Q6 window: 0x4b000000..0x4dffffff.
+		 */
+		q6_region_qcn6122_1: q6-region-qcn6122-1@4d200000 {
+			reg = <0x0 0x4d200000 0x0 0x00d00000>;
+			no-map;
+		};
+
+		m3_dump_qcn6122_1: m3-dump-qcn6122-1@4df00000 {
+			reg = <0x0 0x4df00000 0x0 0x00100000>;
+			no-map;
 		};
 	};
 
-	leds {
-		compatible = "gpio-leds";
-		pinctrl-0 = <&led_pins>;
-		pinctrl-names = "default";
-
-		led_status_red: led-0 {
-			gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_RED>;
-			function = LED_FUNCTION_STATUS;
-			default-state = "off";
-		};
-
-		led_status_green: led-1 {
-			gpios = <&tlmm 19 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_WAN;
-			default-state = "off";
-		};
-
-		led_status_blue: led-2 {
-			gpios = <&tlmm 17 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_BLUE>;
-			function = LED_FUNCTION_STATUS;
-			default-state = "off";
-		};
-	};
-};
-
-&sleep_clk {
-	clock-frequency = <32000>;
-};
-
-&xo_board_clk {
-	clock-div = <4>;
-	clock-mult = <1>;
-};
-
-&blsp1_uart1 {
-	status = "okay";
-
-	pinctrl-0 = <&serial_0_pins>;
-	pinctrl-names = "default";
-};
-
-&prng {
-	status = "okay";
-};
-
-&qfprom {
-	status = "okay";
-};
-
-&qpic_bam {
-	status = "okay";
-};
-
-&qpic_nand {
-	pinctrl-0 = <&qpic_pins>;
-	pinctrl-names = "default";
-	status = "okay";
-
-	//GigaDevice GD5F1GQ5REYIG
-	nand@0 {
-		compatible = "spi-nand";
-		reg = <0>;
-
-		nand-ecc-engine = <&qpic_nand>;
-		nand-bus-width = <8>;
-
-		partitions {
-			compatible = "qcom,smem-part";
-
-			partition-art {
-				label = "0:art";
-				read-only;
-
-				nvmem-layout {
-					compatible = "fixed-layout";
-					#address-cells = <1>;
-					#size-cells = <1>;
-
-					// WAN MAC address
-					macaddr_art_0: mac-address@0 {
-						compatible = "mac-base";
-						reg = <0x0 0x6>;
-						#nvmem-cell-cells = <1>;
-					};
-
-					// LAN MAC address
-					macaddr_art_6: mac-address@6 {
-						compatible = "mac-base";
-						reg = <0x6 0x6>;
-						#nvmem-cell-cells = <1>;
-					};
-
-				};
-			};
-		};
-	};
-};
-
-&uniphy0 {
-	status = "okay";
-
-	assigned-clocks = <&uniphy0 UNIPHY_CLK_REF>;
-	assigned-clock-rates = <UNIPHY_REFCLK_25MHZ>;
-};
-
-// MAC1 -> SGMII
-&gmac1 {
-	status = "okay";
-
-	phy-mode = "sgmii";
-
-	nvmem-cell-names = "mac-address";
-	nvmem-cells = <&macaddr_art_6 (0)>;
-
-	fixed-link {
-		speed = <1000>;
-		full-duplex;
-	};
-};
-
-&mdio0 {
-	status = "okay";
-};
-
-&mdio1 {
-	status = "okay";
-
-	pinctrl-0 = <&mdio1_pins>;
-	pinctrl-names = "default";
-	reset-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
-
-	// QCA8337 Phy0 -> WAN
-	qca8337_0: ethernet-phy@0 {
-		reg = <0>;
-	};
-
-	// QCA8337 Phy1 -> LAN1
-	qca8337_1: ethernet-phy@1 {
-		reg = <1>;
-	};
-
-	// QCA8337 Phy3 -> LAN2
-	qca8337_3: ethernet-phy@3 {
-		reg = <3>;
-	};
-
-	// QCA8337 Phy4 -> LAN3
-	qca8337_4: ethernet-phy@4 {
-		reg = <4>;
-	};
-
-	// QCA8337 switch
-	switch1: ethernet-switch@11 {
-		compatible = "qca,qca8337";
-		reg = <0x11>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		ethernet-ports {
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			ethernet-port@0 {
-				reg = <0>;
-				phy-mode = "sgmii";
-				ethernet = <&gmac1>;
-				qca,sgmii-enable-pll;
-
-				fixed-link {
-					speed = <1000>;
-					full-duplex;
-				};
-			};
-
-			ethernet-port@1 {
-				reg = <1>;
-				label = "wan";
-				phy-handle = <&qca8337_0>;
-
-				nvmem-cells = <&macaddr_art_0 (0)>;
-				nvmem-cell-names = "mac-address";
-			};
-
-			ethernet-port@2 {
-				reg = <2>;
-				label = "lan1";
-				phy-handle = <&qca8337_1>;
-			};
-
-			ethernet-port@4 {
-				reg = <4>;
-				label = "lan2";
-				phy-handle = <&qca8337_3>;
-			};
-
-			ethernet-port@5 {
-				reg = <5>;
-				label = "lan3";
-				phy-handle = <&qca8337_4>;
-			};
-		};
+	thermal-zones {
+		status = "okay";
 	};
 };
 
 &tlmm {
-	button_pins: button-state {
-		pins = "gpio23", "gpio38";
-		function = "gpio";
+	blsp_uart0_pins: blsp_uart0_pins {
+		pins =
+			"gpio28", // RX
+			"gpio29"; // TX
+		function = "blsp0_uart1";
 		drive-strength = <8>;
-		bias-pull-up;
+		bias-disable;
 	};
 
-	led_pins: led-state {
-		pins = "gpio24", "gpio19", "gpio17";
-		function = "gpio";
-		drive-strength = <8>;
-		bias-pull-down;
+	qspi_nand_pins: qspi_nand_pins {
+		clock {
+			pins = "gpio9";
+			function = "qspi_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		cs {
+			pins = "gpio8";
+			function = "qspi_cs";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data0 {
+			pins = "gpio7";
+			function = "qspi0";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data1 {
+			pins = "gpio6";
+			function = "qspi1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data2 {
+			pins = "gpio5";
+			function = "qspi2";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data3 {
+			pins = "gpio4";
+			function = "qspi3";
+			drive-strength = <8>;
+			bias-disable;
+		};
 	};
 
-	mdio1_pins: mdio-state {
-		mdc-pins {
+	mdio1_pins: mdio1_pins {
+		mdc {
 			pins = "gpio36";
 			function = "mdc";
 			drive-strength = <8>;
 			bias-pull-up;
 		};
 
-		mdio-pins {
+		mdio {
 			pins = "gpio37";
 			function = "mdio";
 			drive-strength = <8>;
@@ -286,70 +150,375 @@
 		};
 	};
 
-	qpic_pins: qpic-state {
-		clock-pins {
-			pins = "gpio9";
-			function = "qspi_clk";
+	leds_pins: leds_pins {
+		led_status_red {
+			pins = "gpio24";
+			function = "gpio";
 			drive-strength = <8>;
-			bias-disable;
+			bias-pull-down;
 		};
 
-		cs-pins {
-			pins = "gpio8";
-			function = "qspi_cs";
+		led_status_green {
+			pins = "gpio19";
+			function = "gpio";
 			drive-strength = <8>;
-			bias-disable;
+			bias-pull-down;
 		};
 
-		data-pins {
-			pins = "gpio4", "gpio5", "gpio6", "gpio7";
-			function = "qspi_data";
+		led_status_blue {
+			pins = "gpio17";
+			function = "gpio";
 			drive-strength = <8>;
-			bias-disable;
+			bias-pull-down;
 		};
 	};
 
-	serial_0_pins: uart0-state {
-		pins = "gpio28", "gpio29";
-		function = "blsp0_uart1";
-		drive-strength = <8>;
-		bias-disable;
+	button_pins: button_pins {
+		button_reset {
+			pins = "gpio23";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
+		button_mesh {
+			pins = "gpio38";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
 	};
 };
 
-//256M RAM is too small for ath11k, so WiFi is disabled to prevent OOM.
+&blsp1_uart1 {
+	pinctrl-0 = <&blsp_uart0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&qpic_bam {
+	status = "okay";
+};
+
+
+&soc {
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-0 = <&leds_pins>;
+		pinctrl-names = "default";
+
+		led_status_red: led_status_red {
+			label = "blue:system";
+			gpio = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+
+		led_status_green: led_status_green {
+			label = "yellow:system";
+			gpio = <&tlmm 19 GPIO_ACTIVE_HIGH>;
+		};
+
+		led_status_blue: led_status_blue {
+			label = "blue:internet";
+			gpio = <&tlmm 17 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	button {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&button_pins>;
+		pinctrl-names = "default";
+
+		button_reset {
+			label = "reset";
+			gpios = <&tlmm 23 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_KEY>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+
+		button_mesh {
+			label = "mesh";
+			gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_KEY>;
+			linux,code = <KEY_WPS_BUTTON>;
+			debounce-interval = <60>;
+		};
+	};
+
+
+};
+
+&mdio0 {
+	status = "okay";
+};
+
+&ge_phy {
+	qcom,dac-preset-short-cable;
+};
+
+&mdio1 {
+	pinctrl-0 = <&mdio1_pins>;
+	pinctrl-names = "default";
+	reset-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	qca8337_0: ethernet-phy@0 { reg = <0>; };
+	qca8337_1: ethernet-phy@1 { reg = <1>; };
+	qca8337_2: ethernet-phy@2 { reg = <2>; };
+	qca8337_3: ethernet-phy@3 { reg = <3>; };
+	qca8337_4: ethernet-phy@4 { reg = <4>; };
+
+	/* QCA8337 DSA switch at MDIO address 17. */
+	switch0: ethernet-switch@11 {
+		compatible = "qca,qca8337";
+		reg = <17>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@1 {
+				reg = <1>;
+				label = "wan";
+				phy-handle = <&qca8337_0>;
+			};
+
+			port@2 {
+				reg = <2>;
+				label = "lan1";
+				phy-handle = <&qca8337_1>;
+			};
+
+			port@3 {
+				reg = <3>;
+				phy-handle = <&qca8337_2>;
+				phy-mode = "gmii";
+				ethernet = <&gmac0>;
+			};
+
+			port@4 {
+				reg = <4>;
+				label = "lan2";
+				phy-handle = <&qca8337_3>;
+			};
+
+			port@5 {
+				reg = <5>;
+				label = "lan3";
+				phy-handle = <&qca8337_4>;
+			};
+
+			port@6 {
+				reg = <6>;
+				phy-mode = "sgmii";
+				ethernet = <&gmac1>;
+				qca,sgmii-enable-pll;
+				fixed-link {
+					speed = <1000>;
+					full-duplex;
+				};
+			};
+		};
+	};
+};
+
+&uniphy0 {
+	assigned-clocks = <&uniphy0 UNIPHY_CLK_REF>;
+	assigned-clock-rates = <UNIPHY_REFCLK_25MHZ>;
+	status = "okay";
+};
+
+&gmac0 {
+	status = "okay";
+};
+
+&gmac1 {
+	phy-mode = "sgmii";
+	status = "okay";
+	fixed-link {
+		speed = <1000>;
+		full-duplex;
+	};
+};
+
+/* QCN6122 user-PD2 is assigned to PCIe1 by the RAX3000Q boot arguments. */
+&v2m0 {
+	/delete-property/ msi-controller;
+};
+
+&pcie1_phy {
+	status = "okay";
+};
+
+&pcie1 {
+	msi-map = <0x0 &v2m1 0x0 0xff8>;
+	status = "okay";
+};
+
+&nss_region {
+	reg = <0x0 0x40000000 0x0 0x00800000>;
+	no-map;
+};
+
+&tz_region {
+	reg = <0x0 0x4ac00000 0x0 0x00400000>;
+	no-map;
+};
+
+&qpic_nand {
+	pinctrl-0 = <&qspi_nand_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	nand@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		nand-ecc-engine = <&qpic_nand>;
+		nand-bus-width = <8>;
+
+		/* Qualcomm bootloader supplies the SMEM partition table. */
+		partitions {
+			compatible = "qcom,smem-part";
+		};
+	};
+};
 
 &q6v5_wcss {
-	status = "disabled";
-	/* The QCN6102 radio should map to UPD ID 2. Without       */
-	/* bootargs, the firmware will expect it to be on UPD ID 3 */
+	/* QCN6122 multi-PD memory regions are assigned to the radio nodes. */
+	qcom,rproc = <&q6v5_wcss>;
+	firmware = "IPQ5018/q6_fw.mdt";
 
+	qcom,bootargs_smem = <507>;
 	boot-args = </*       type: */ 0x2 /* PCIE1 */
 		     /*     length: */ 4
 		     /*      PD id: */ 2
 		     /* reset GPIO: */ 27
 		     /*   reserved: */ 0 0>;
 
+	status = "okay";
+
+	// IPQ5018
+	q6_wcss_pd1: remoteproc_pd1@4ab000 {
+		compatible = "qcom,ipq5018-wcss-ahb-mpd";
+
+		resets =
+			<&gcc GCC_WCSSAON_RESET>,
+			<&gcc GCC_WCSS_BCR>,
+			<&gcc GCC_CE_BCR>;
+		reset-names =
+			"wcss_aon_reset",
+			"wcss_reset",
+			"ce_reset";
+
+		clocks =
+			<&gcc GCC_WCSS_AHB_S_CLK>,
+			<&gcc GCC_WCSS_ACMT_CLK>,
+			<&gcc GCC_WCSS_AXI_M_CLK>;
+		clock-names =
+			"gcc_wcss_ahb_s_clk",
+					"gcc_wcss_acmt_clk",
+					"gcc_wcss_axi_m_clk";
+
+		reg = <0x4ab000 0x20>;
+		reg-names = "rmb";
+
+		// qcom,halt-regs = <&tcsr_q6_block 0xa000 0xd000 0x0>;
+
+		interrupts-extended =
+			<&wcss_smp2p_in 8 0>,
+			<&wcss_smp2p_in 9 0>,
+			<&wcss_smp2p_in 12 0>,
+			<&wcss_smp2p_in 11 0>;
+		interrupt-names =
+			"fatal",
+			"ready",
+			"spawn-ack",
+			"stop-ack";
+
+		qcom,smem-states =
+			<&wcss_smp2p_out 8>,
+			<&wcss_smp2p_out 9>,
+			<&wcss_smp2p_out 10>;
+		qcom,smem-state-names =
+			"shutdown",
+			"stop",
+			"spawn";
+
+		firmware = "IPQ5018/q6_fw.mdt";
+		m3_firmware = "IPQ5018/m3_fw.mdt";
+	};
+
+	// QCN6102
+	q6_wcss_pd2: remoteproc_pd2 {
+		compatible = "qcom,ipq5018-wcss-pcie-mpd";
+
+		interrupts-extended =
+			<&wcss_smp2p_in 16 0>,
+			<&wcss_smp2p_in 17 0>,
+			<&wcss_smp2p_in 20 0>,
+			<&wcss_smp2p_in 19 0>;
+		interrupt-names =
+			"fatal",
+			"ready",
+			"spawn-ack",
+			"stop-ack";
+
+		qcom,smem-states =
+			<&wcss_smp2p_out 16>,
+			<&wcss_smp2p_out 17>,
+			<&wcss_smp2p_out 18>;
+		qcom,smem-state-names =
+			"shutdown",
+			"stop",
+			"spawn";
+
+		firmware = "IPQ5018/q6_fw.mdt";
+		m3_firmware = "qcn6122/m3_fw.mdt";
+	};
 };
 
 &wifi {
-	// IPQ5018
-	status = "disabled";
-
+	// IPQ5000
+	qcom,multipd_arch;
 	qcom,rproc = <&q6_wcss_pd1>;
-	qcom,calibration-variant = "CMCC-RAX3000Q";
-	qcom,ath11k-fw-memory-mode = <1>;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd1";
+
+	qcom,board_id = <0x24>;
+	qcom,ath11k-calibration-variant = "CMCC-RAX3000Q";
+
+	// qcom,ath11k-fw-memory-mode = <0>;
+	// qcom,bdf-addr = <0x4c400000>;
+	// qcom,caldb-addr = <0x4d200000>;
+	// qcom,m3-dump-addr = <0x4d400000>;
+
+	qcom,ath11k-fw-memory-mode = <2>;
 	qcom,bdf-addr = <0x4c400000>;
+
+	status = "okay";
 };
 
 &wifi1 {
-	// QCN6102 5G
-	status = "disabled";
-
+	// QCN6102
+	qcom,multipd_arch;
 	qcom,rproc = <&q6_wcss_pd2>;
 	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
-	qcom,calibration-variant = "CMCC-RAX3000Q";
-	qcom,ath11k-fw-memory-mode = <1>;
+
+	qcom,board_id = <0x60>;
+	qcom,ath11k-calibration-variant = "CMCC-RAX3000Q";
+
+	// qcom,ath11k-fw-memory-mode = <0>;
+	// qcom,bdf-addr = <0x4d500000>;
+	// qcom,caldb-addr = <0x4e500000>;
+	// qcom,m3-dump-addr = <0x4ea00000>;
+
+	qcom,ath11k-fw-memory-mode = <2>;
 	qcom,bdf-addr = <0x4d100000>;
 	qcom,m3-dump-addr = <0x4df00000>;
+	memory-region = <&q6_region_qcn6122_1>, <&q6_region_ipq5018>, <&m3_dump_qcn6122_1>;
+	memory-region-names = "q6-region", "m3-region", "m3-dump";
+
+	status = "okay";
 };
