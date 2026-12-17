@@ -108,50 +108,73 @@ jobs:
           make download -j"$(nproc)"
           find dl -size -1024c -print -delete
 
-
-      - name: Diagnose RAX3000Q Q6 WCSS DTS
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          echo "========== Q6 WCSS LABEL DEFINITIONS =========="
-
-          grep -R -n -E \
-            'q6_wcss_pd1:|q6_wcss_pd2:|q6v5_wcss_pd1:|q6v5_wcss_pd2:|q6v5_wcss:' \
-            target/linux/qualcommax/dts \
-            target/linux/qualcommax/files \
-            2>/dev/null || true
-
-          echo "========== Q6 WCSS REFERENCES =========="
-
-          grep -R -n -E \
-            'q6_wcss_pd1|q6_wcss_pd2|q6v5_wcss_pd1|q6v5_wcss_pd2|q6v5_wcss' \
-            target/linux/qualcommax/dts \
-            --include='*.dts' --include='*.dtsi' \
-            || true
-
-
-          set -euxo pipefail
-
-          DTS="target/linux/qualcommax/dts/ipq5018-rax3000q.dts"
-
-          echo "========== DTS HEADER =========="
-          sed -n '1,100p' "$DTS"
-
-          echo "========== Q6 WCSS NODE =========="
-          sed -n '370,475p' "$DTS"
-
-          echo "========== WIFI NODE OVERRIDES =========="
-          sed -n '315,365p' "$DTS"
-
-          echo "========== QCN6122 WIFI CONFIG =========="
-          sed -n '475,520p' "$DTS"
-
-          echo "========== PREPROCESSOR CONDITIONS =========="
-          grep -n -E '#if|#ifdef|#ifndef|#else|#endif' "$DTS" || true
-
-          echo "========== Q6 LABELS =========="
-          grep -n -E 'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' "$DTS"
+			- name: Diagnose RAX3000Q Q6 WCSS DTS
+			  shell: bash
+			  run: |
+			    set -euxo pipefail
+			
+			    DTS="target/linux/qualcommax/dts/ipq5018-rax3000q.dts"
+			
+			    echo "========== CHECK DTS FILE =========="
+			    test -f "$DTS"
+			    wc -l "$DTS"
+			
+			    echo "========== DTS HEADER =========="
+			    sed -n '1,100p' "$DTS"
+			
+			    echo "========== Q6 WCSS LABEL DEFINITIONS =========="
+			    grep -R -n -E \
+			      'q6_wcss_pd1:|q6_wcss_pd2:|q6v5_wcss_pd1:|q6v5_wcss_pd2:|q6v5_wcss:' \
+			      target/linux/qualcommax/dts \
+			      target/linux/qualcommax/files \
+			      2>/dev/null || true
+			
+			    echo "========== Q6 WCSS REFERENCES =========="
+			    grep -R -n -E \
+			      'q6_wcss_pd1|q6_wcss_pd2|q6v5_wcss_pd1|q6v5_wcss_pd2|q6v5_wcss' \
+			      target/linux/qualcommax/dts \
+			      --include='*.dts' --include='*.dtsi' \
+			      || true
+			
+			    echo "========== Q6 WCSS NODE LOCATION =========="
+			    grep -n -E '&q6v5_wcss|q6_wcss_pd1:|q6_wcss_pd2:' "$DTS" || true
+			
+			    echo "========== Q6 WCSS NODE =========="
+			    sed -n '/&q6v5_wcss[[:space:]]*{/,/^};/p' "$DTS"
+			
+			    echo "========== WIFI NODE LOCATIONS =========="
+			    grep -n -E '^&wifi[[:space:]]*{|^&wifi1[[:space:]]*{' "$DTS" || true
+			
+			    echo "========== WIFI NODE OVERRIDES =========="
+			    sed -n '/^&wifi[[:space:]]*{/,/^};/p' "$DTS"
+			
+			    echo "========== QCN6122 WIFI CONFIG =========="
+			    sed -n '/^&wifi1[[:space:]]*{/,/^};/p' "$DTS"
+			
+			    echo "========== PREPROCESSOR CONDITIONS =========="
+			    grep -n -E '#if|#ifdef|#ifndef|#else|#endif' "$DTS" || true
+			
+			    echo "========== SOURCE Q6 LABELS AND REFERENCES =========="
+			    grep -n -E 'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' "$DTS" || true
+			
+			    echo "========== FIND PREPROCESSED DTS =========="
+			    find build_dir -type f \
+			      \( -name '*rax3000q*.dtb.tmp' -o -name '*rax3000q*.pp' \) \
+			      -print 2>/dev/null || true
+			
+			    echo "========== PREPROCESSED Q6 LABELS =========="
+			    find build_dir -type f \
+			      \( -name '*rax3000q*.dtb.tmp' -o -name '*rax3000q*.pp' \) \
+			      -exec grep -n -E \
+			      'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' {} \; \
+			      2>/dev/null || true
+			
+			    echo "========== PREPROCESSED Q6 NODE =========="
+			    find build_dir -type f \
+			      \( -name '*rax3000q*.dtb.tmp' -o -name '*rax3000q*.pp' \) \
+			      -exec grep -n -A 15 -B 5 \
+			      'q6v5_wcss' {} \; \
+			      2>/dev/null || true
                    
       - name: Compile firmware
         id: compile
