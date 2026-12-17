@@ -130,38 +130,29 @@ jobs:
             --include='*.dts' --include='*.dtsi' \
             || true
 
-          echo "========== MAIN WIFI NODE =========="
 
-          sed -n '760,920p' \
-            target/linux/qualcommax/dts/ipq5018.dtsi
+          set -euxo pipefail
 
-          echo "========== QCN6122 WIFI NODE =========="
+          DTS="target/linux/qualcommax/dts/ipq5018-rax3000q.dts"
 
-          sed -n '1,230p' \
-            target/linux/qualcommax/dts/ipq5018-qcn6122.dtsi
+          echo "========== DTS HEADER =========="
+          sed -n '1,100p' "$DTS"
 
-          echo "========== RAX3000Q WIFI OVERRIDES =========="
+          echo "========== Q6 WCSS NODE =========="
+          sed -n '370,475p' "$DTS"
 
-          sed -n '320,370p' \
-            target/linux/qualcommax/dts/ipq5018-rax3000q.dts
-            set -euxo pipefail
+          echo "========== WIFI NODE OVERRIDES =========="
+          sed -n '315,365p' "$DTS"
 
-            echo "========== CHECK DEVICE DTS SELECTION =========="
+          echo "========== QCN6122 WIFI CONFIG =========="
+          sed -n '475,520p' "$DTS"
 
-            grep -n -A15 '^define Device/cmcc_rax3000q' \
-              target/linux/qualcommax/image/ipq50xx.mk
+          echo "========== PREPROCESSOR CONDITIONS =========="
+          grep -n -E '#if|#ifdef|#ifndef|#else|#endif' "$DTS" || true
 
-            echo "========== CHECK NSS DTS DEFINITIONS =========="
-
-            grep -n -E \
-              'q6_wcss_pd1:|q6_wcss_pd2:|ipq5018-nss.dtsi' \
-              target/linux/qualcommax/dts/ipq5000-rax3000q.dts
-
-            echo "========== CHECK DTS FILE =========="
-
-            test -f target/linux/qualcommax/dts/ipq5000-rax3000q.dts
-
-
+          echo "========== Q6 LABELS =========="
+          grep -n -E 'q6_wcss_pd1:|q6_wcss_pd2:|qcom,rproc' "$DTS"
+                   
       - name: Compile firmware
         id: compile
         run: |
